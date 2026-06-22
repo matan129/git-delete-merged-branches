@@ -174,6 +174,52 @@ class MergeDetectionTest(TestCase):
             self.assertEqual(truly_merged, set())
             self.assertEqual(defacto_merged, {"defacto-squash-merged1", "defacto-squash-merged2"})
 
+    def test_effort_3_squashed_cherries_with_detached_head(self):
+        # Squash-merge detection uses "git commit-tree"/"git cherry" plumbing only,
+        # so a detached HEAD must not stop it from finding de-facto squash merges.
+        setup_script = dedent("""
+            git init
+
+            # Create a commit to base future branches upon
+            echo line1 > file1.txt
+            git add file1.txt
+            git commit -m 'Add file1.txt'
+
+            # Create a de-facto squash-merged branch: Two commits, so the single
+            # squashed copy on master matches neither one individually and the
+            # branch only reads as merged via squash inspection.
+            git checkout -b defacto-squash-merged1
+            cp file1.txt file2.txt
+            git add file2.txt
+            git commit -m 'Add file2.txt'
+            cp file1.txt file3.txt
+            git add file3.txt
+            git commit -m 'Add file3.txt'
+
+            # Get a squashed commit on master that makes
+            # branch defacto-squash-merged1 be detected as de-facto merged
+            git checkout master
+            git merge --squash defacto-squash-merged1
+            git commit -m "Add squashed copy of 'defacto-squash-merged1'"
+
+            # Detach HEAD so the current worktree sits on a detached HEAD
+            git checkout --detach
+        """)
+        with TemporaryDirectory() as d:
+            run_script(setup_script, cwd=d)
+            git = create_git(d)
+            dmb = create_dmb(git, effort_level=3)
+            self.assertIsNone(git.find_current_branch())
+
+            truly_merged, defacto_merged = (
+                dmb._find_branches_merged_to_all_targets_for_single_remote(
+                    {"master"}, set(), remote_name=None
+                )
+            )
+
+            self.assertEqual(truly_merged, set())
+            self.assertEqual(defacto_merged, {"defacto-squash-merged1"})
+
 
 class RefreshTargetBranchesTest(TestCase):
     def test_refresh_gets_branches_back_in_sync(self):
@@ -223,6 +269,47 @@ class RefreshTargetBranchesTest(TestCase):
             downstream_dmb.refresh_target_branches(
                 ["checkout-trouble", "pull-trouble", "pull-works"]
             )
+
+            self.assertEqual(len(downstream_git.cherry("pull-works", "upstream/pull-works")), 0)
+            self.assertEqual(downstream_git.find_current_branch(), "topic1")
+
+    def test_refresh_with_detached_linked_worktree(self):
+        # A detached HEAD in a *linked* worktree locks no branch and must not
+        # stop refreshing the target branches in the current worktree.
+        setup_script = dedent("""
+            mkdir upstream
+            cd upstream
+                git init
+                git commit --allow-empty -m 'Dummy commit #1'
+                git branch pull-works
+                git checkout master
+            cd ..
+            git clone -o upstream upstream downstream
+            cd downstream
+                git branch --track pull-works upstream/pull-works
+            cd ..
+            cd upstream
+                git checkout pull-works
+                    git commit --allow-empty -m 'Dummy commit #2'
+            cd ..
+            cd downstream
+                git checkout -b topic1
+                # Add a linked worktree sitting on a detached HEAD
+                git worktree add --detach ../downstream-detached-wt
+        """)
+
+        with TemporaryDirectory() as d:
+            run_script(setup_script, cwd=d)
+
+            downstream_git = create_git(os.path.join(d, "downstream"))
+            downstream_dmb = create_dmb(downstream_git, effort_level=3)
+            self.assertEqual(downstream_git.find_current_branch(), "topic1")
+            self.assertIn(None, downstream_git.find_working_tree_branches())
+
+            downstream_dmb.refresh_remotes(["upstream"])
+            self.assertEqual(len(downstream_git.cherry("pull-works", "upstream/pull-works")), 1)
+
+            downstream_dmb.refresh_target_branches(["pull-works"])
 
             self.assertEqual(len(downstream_git.cherry("pull-works", "upstream/pull-works")), 0)
             self.assertEqual(downstream_git.find_current_branch(), "topic1")

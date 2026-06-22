@@ -273,18 +273,11 @@ class DeleteMergedBranches:
             check_for_squash_merges = True
 
             if candidates_for_squashed_merges:
-                if self._git.has_detached_heads():
+                if self._git.has_uncommitted_changes():
                     self._messenger.tell_info(
-                        "Skipped further inspection of branches because of detached HEAD."
+                        "Skipped further inspection of branches due to uncommitted changes."
                     )
                     check_for_squash_merges = False
-
-                if check_for_squash_merges:
-                    if self._git.has_uncommitted_changes():
-                        self._messenger.tell_info(
-                            "Skipped further inspection of branches due to uncommitted changes."
-                        )
-                        check_for_squash_merges = False
 
             if check_for_squash_merges:
                 for topic_branch in candidates_for_squashed_merges:
@@ -484,7 +477,7 @@ class DeleteMergedBranches:
             return
 
         initial_branch = self._git.find_current_branch()
-        if initial_branch is None or self._git.has_detached_heads():
+        if initial_branch is None:
             self._messenger.tell_info("Skipped refreshing branches because of detached HEAD.")
             return
 

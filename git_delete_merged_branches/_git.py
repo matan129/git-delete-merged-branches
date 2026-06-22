@@ -182,9 +182,6 @@ class Git:
 
         return branch_names
 
-    def has_detached_heads(self) -> bool:
-        return None in self.find_working_tree_branches()
-
     def _get_merged_branches_for(self, target_branch: str, remote: bool):
         extra_argv = []
         if remote:
